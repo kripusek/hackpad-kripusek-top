@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Krip-pad Studio — hackpad.kripusek.top</title>
+    <style>
+        :root {
+            --bg: #f8f8f6;
+            --paper: #f8f8f6;
+            --card: #f1f1ee;
+            --ink: #1a1b1e;
+            --muted: #525866;
+            --border: #d8d9dd;
+            --blue: #0645ad;
+            --blue-soft: #dbeafe;
+            --rose: #be185d;
+            --rose-soft: #fce7f3;
+            --green: #15803d;
+            --green-soft: #dcfce7;
+            --xmas-red: #b91c1c;
+            --on-blue: #fcfcfd;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root:not([data-theme="light"]) {
+                --bg: #121316;
+                --paper: #1a1c20;
+                --card: #22242a;
+                --ink: #e4e5e9;
+                --muted: #989fa9;
+                --border: #2d3037;
+                --blue: #6ea8fe;
+                --blue-soft: #1e3a5f;
+                --rose: #f472b6;
+                --rose-soft: #4a1d36;
+                --green: #4ade80;
+                --green-soft: #173b27;
+                --xmas-red: #f87171;
+                --on-blue: #0f172a;
+            }
+        }
+        [data-theme="dark"] {
+            --bg: #121316;
+            --paper: #1a1c20;
+            --card: #22242a;
+            --ink: #e4e5e9;
+            --muted: #989fa9;
+            --border: #2d3037;
+            --blue: #6ea8fe;
+            --blue-soft: #1e3a5f;
+            --rose: #f472b6;
+            --rose-soft: #4a1d36;
+            --green: #4ade80;
+            --green-soft: #173b27;
+            --xmas-red: #f87171;
+            --on-blue: #0f172a;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 0;
+            background: var(--bg);
+            color: var(--ink);
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            line-height: 1.55;
+        }
+        .page {
+            max-width: 920px;
+            margin: 22px auto 48px;
+            padding: 0 16px;
+        }
+        .site-header {
+            background: var(--card);
+            border: 1.5px solid var(--border);
+            border-radius: 10px;
+            padding: 14px 18px;
+            margin-bottom: 16px;
+        }
+        .header-top {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .logo-box {
+            font-weight: 800;
+            font-size: 1.05rem;
+            color: var(--ink);
+            text-decoration: none;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        }
+        .top-nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-top: 8px;
+            font-size: 0.9rem;
+        }
+        .top-nav a {
+            color: var(--blue);
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .top-nav a:hover { text-decoration: underline; }
+        .panel {
+            background: var(--card);
+            border: 1.5px solid var(--border);
+            border-radius: 10px;
+            padding: 16px 18px;
+            margin-bottom: 16px;
+        }
+        .panel-title {
+            margin: 0 0 12px;
+            font-size: 1.05rem;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .tag {
+            font-size: 0.78rem;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--paper);
+            color: var(--ink);
+        }
+        .tag.blue { background: var(--blue-soft); color: var(--blue); border-color: var(--blue); }
+        .tag.rose { background: var(--rose-soft); color: var(--rose); border-color: var(--rose); }
+        .pad-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .pad-conn-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+        .pad-select:focus-visible,
+        .pad-btn:focus-visible,
+        input[type="range"]:focus-visible,
+        input[type="color"]:focus-visible {
+            outline: 2px solid var(--blue);
+            outline-offset: 2px;
+        }
+        .pad-btn {
+            background: var(--paper);
+            color: var(--ink);
+            border: 1.5px solid var(--border);
+            border-radius: 6px;
+            padding: 7px 12px;
+            min-height: 36px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 150ms ease-out, border-color 150ms ease-out;
+            white-space: nowrap;
+        }
+        .pad-btn:hover:not(:disabled) { border-color: var(--blue); }
+        .pad-btn.primary { background: var(--blue); color: var(--on-blue); border-color: var(--blue); }
+        .pad-btn.active { background: var(--blue-soft); color: var(--blue); border-color: var(--blue); }
+        .pad-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+        .status-dot.ok { background: var(--green); }
+        .status-dot.err { background: var(--xmas-red); }
+        .pad-note { margin: 10px 0 0; font-size: 0.85rem; color: var(--muted); }
+        .keys-layout {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            margin-top: 12px;
+        }
+        .key-slot {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px;
+            background: var(--paper);
+            border: 1.5px solid var(--border);
+            border-radius: 8px;
+            transition: border-color 120ms ease-out, background-color 120ms ease-out;
+        }
+        .key-slot.pressed { border-color: var(--green); background: var(--green-soft); }
+        .key-cap {
+            width: 44px;
+            height: 44px;
+            border-radius: 6px;
+            border: 1.5px solid var(--border);
+            background: var(--card);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-weight: 700;
+            font-size: 0.9rem;
+            flex-shrink: 0;
+        }
+        .key-slot.pressed .key-cap {
+            transform: translateY(2px);
+            background: var(--green);
+            color: var(--on-blue);
+            border-color: var(--green);
+        }
+        .key-meta { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+        .key-label { font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+        .pad-select {
+            background: var(--card);
+            color: var(--ink);
+            border: 1.5px solid var(--border);
+            border-radius: 6px;
+            padding: 7px 8px;
+            font-size: 0.9rem;
+            width: 100%;
+        }
+        .oled-wrap { margin-top: 12px; overflow-x: auto; padding-bottom: 4px; }
+        #oled-editor {
+            display: block;
+            background: #0d0e11;
+            border: 2px solid var(--border);
+            border-radius: 6px;
+            cursor: crosshair;
+            touch-action: none;
+            width: 512px;
+            height: 128px;
+        }
+        .oled-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+        .ctrl-group { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .mono-num {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+        .settings-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            margin-top: 12px;
+        }
+        .setting-row {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 12px;
+            background: var(--paper);
+            border: 1.5px solid var(--border);
+            border-radius: 8px;
+        }
+        .setting-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.88rem;
+            font-weight: 600;
+        }
+        .led-colors-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .led-color-item {
+            display: inline-flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 6px 10px;
+            background: var(--paper);
+            border: 1.5px solid var(--border);
+            border-radius: 6px;
+            font-size: 0.82rem;
+            min-width: 132px;
+        }
+        .led-swatch {
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            border: 1px solid var(--border);
+            display: inline-block;
+            vertical-align: middle;
+        }
+        .is-hidden { display: none; }
+        .site-footer { text-align: center; font-size: 0.88rem; color: var(--muted); }
+        .site-footer a { color: var(--blue); text-decoration: none; font-weight: 600; }
+        @media (max-width: 640px) {
+            .keys-layout, .settings-grid { grid-template-columns: 1fr; }
+            .pad-btn { min-height: 42px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <header class="site-header">
+            <div class="header-top">
+                <a class="logo-box" href="https://hackpad.kripusek.top">hackpad.kripusek.top</a>
+                <button id="theme-toggle" class="pad-btn" type="button">Motyw: Auto</button>
+            </div>
+            <nav class="top-nav">
+                <a href="https://kripusek.top">[kripusek.top]</a>
+                <a href="https://kripusek.top/hardware.html">[hardware]</a>
+                <a href="https://github.com/kripusek/krip-pad" target="_blank" rel="noopener">[github ↗]</a>
+            </nav>
+        </header>
+
+        <section class="panel">
+            <h1 class="panel-title">
+                <span>Krip-pad Studio</span>
+                <span class="status-pill" aria-live="polite">
+                    <span class="status-dot" id="status-dot"></span>
+                    <span id="status-text">Rozłączony</span>
+                </span>
+            </h1>
+            <div class="pad-toolbar">
+                <div class="pad-conn-group">
+                    <button id="connect-btn" class="pad-btn primary" type="button">Połącz przez USB</button>
+                    <span id="device-name" class="key-label mono-num">WebSerial (RP2040)</span>
+                </div>
+                <button id="export-json" class="pad-btn" type="button">Eksportuj JSON</button>
+            </div>
+            <p id="message" class="pad-note" role="status" aria-live="polite">Kliknij „Połącz przez USB” i wybierz swojego Krip-pada z listy urządzeń (jak w micro:bit).</p>
+            <p id="webserial-warning" class="pad-note is-hidden" role="alert">
+                Twoja przeglądarka nie obsługuje WebSerial. Użyj Chrome, Edge lub Opera na komputerze (wymagane HTTPS lub localhost).
+            </p>
+        </section>
+
+        <section class="panel">
+            <h2 class="panel-title">
+                <span>Przypisanie klawiszy (matryca 2×2)</span>
+                <span class="tag blue">GP26–GP29</span>
+            </h2>
+            <div class="keys-layout">
+                <div class="key-slot key" data-bit="0">
+                    <div class="key-cap">S1</div>
+                    <div class="key-meta">
+                        <label class="key-label" for="key-0">Przycisk 1 (lewy górny)</label>
+                        <select id="key-0" class="pad-select key-select" data-key="0"></select>
+                    </div>
+                </div>
+                <div class="key-slot key" data-bit="1">
+                    <div class="key-cap">S2</div>
+                    <div class="key-meta">
+                        <label class="key-label" for="key-1">Przycisk 2 (prawy górny)</label>
+                        <select id="key-1" class="pad-select key-select" data-key="1"></select>
+                    </div>
+                </div>
+                <div class="key-slot key" data-bit="2">
+                    <div class="key-cap">S3</div>
+                    <div class="key-meta">
+                        <label class="key-label" for="key-2">Przycisk 3 (lewy dolny)</label>
+                        <select id="key-2" class="pad-select key-select" data-key="2"></select>
+                    </div>
+                </div>
+                <div class="key-slot key" data-bit="3">
+                    <div class="key-cap">S4</div>
+                    <div class="key-meta">
+                        <label class="key-label" for="key-3">Przycisk 4 (prawy dolny)</label>
+                        <select id="key-3" class="pad-select key-select" data-key="3"></select>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h2 class="panel-title">
+                <span>Edytor OLED 128×32</span>
+                <span class="tag mono-num" id="stored-info">1 klatka</span>
+            </h2>
+            <div class="oled-controls">
+                <div class="ctrl-group">
+                    <button id="draw-tool" class="pad-btn active" type="button" aria-pressed="true">Rysuj</button>
+                    <button id="erase-tool" class="pad-btn" type="button" aria-pressed="false">Gumka</button>
+                    <button id="clear-frame" class="pad-btn" type="button">Wyczyść</button>
+                    <button id="invert-frame" class="pad-btn" type="button">Odwróć</button>
+                </div>
+                <div class="ctrl-group">
+                    <button id="prev-frame" class="pad-btn" type="button" aria-label="Poprzednia klatka">←</button>
+                    <span class="mono-num" id="frame-number" aria-live="polite">1 / 1</span>
+                    <button id="next-frame" class="pad-btn" type="button" aria-label="Następna klatka">→</button>
+                </div>
+                <div class="ctrl-group">
+                    <button id="add-frame" class="pad-btn" type="button">+ Klatka</button>
+                    <button id="duplicate-frame" class="pad-btn" type="button">Duplikuj</button>
+                    <button id="delete-frame" class="pad-btn" type="button">Usuń</button>
+                    <button id="preview-animation" class="pad-btn" type="button" aria-pressed="false">Podgląd</button>
+                </div>
+            </div>
+            <div class="oled-wrap">
+                <canvas id="oled-editor" width="512" height="128" role="img" aria-label="Edytor pikseli ekranu OLED 128 na 32"></canvas>
+            </div>
+            <div class="oled-controls">
+                <button id="load-frames" class="pad-btn" type="button">Odczytaj z pada</button>
+                <button id="save-frames" class="pad-btn primary" type="button">Zapisz animację na padzie</button>
+                <button id="download-bin" class="pad-btn" type="button">Pobierz klatkę (.bin)</button>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h2 class="panel-title">
+                <span>Ekran i dioda RGB</span>
+                <span class="tag rose">Ustawienia</span>
+            </h2>
+            <div class="settings-grid">
+                <div class="setting-row">
+                    <div class="setting-head">
+                        <label for="display-mode">Tryb ekranu OLED</label>
+                    </div>
+                    <select id="display-mode" class="pad-select">
+                        <option value="0">Wyłączony</option>
+                        <option value="1">Animacja po bezczynności</option>
+                        <option value="2">Animacja non-stop</option>
+                        <option value="3">Animacja przy pisaniu</option>
+                        <option value="4">Obrazek po bezczynności</option>
+                        <option value="5">Statyczny obrazek</option>
+                        <option value="6">Licznik kliknięć (PPS)</option>
+                    </select>
+                </div>
+                <div class="setting-row">
+                    <div class="setting-head">
+                        <label for="display-speed">Czas klatki</label>
+                        <span id="speed-value" class="mono-num">300 ms</span>
+                    </div>
+                    <input id="display-speed" type="range" min="50" max="2000" step="50" value="300">
+                </div>
+                <div class="setting-row">
+                    <div class="setting-head">
+                        <label for="idle-time">Opóźnienie bezczynności</label>
+                        <span id="idle-value" class="mono-num">3.0 s</span>
+                    </div>
+                    <input id="idle-time" type="range" min="500" max="60000" step="500" value="3000">
+                </div>
+                <div class="setting-row">
+                    <div class="setting-head">
+                        <label for="led-mode">Tryb diody RGB</label>
+                        <span>
+                            <span id="led-preview" class="led-swatch"></span>
+                            <span id="led-state" class="mono-num">rozłączony</span>
+                        </span>
+                    </div>
+                    <select id="led-mode" class="pad-select">
+                        <option value="0">Wyłączona</option>
+                        <option value="1">Stały kolor</option>
+                        <option value="2">Status (reakcja na klawisze/zapis)</option>
+                    </select>
+                    <span id="led-rgb" class="key-label mono-num">rgb(0, 0, 0)</span>
+                </div>
+                <div class="setting-row">
+                    <div class="setting-head">
+                        <label for="led-brightness">Jasność LED</label>
+                        <span id="led-brightness-value" class="mono-num">40%</span>
+                    </div>
+                    <input id="led-brightness" type="range" min="0" max="100" step="5" value="40">
+                </div>
+            </div>
+
+            <div id="led-static-settings" class="led-colors-grid is-hidden">
+                <label class="led-color-item">
+                    <span>Stały kolor</span>
+                    <input class="led-color" data-slot="0" type="color" value="#38bdf8">
+                </label>
+            </div>
+            <div id="led-status-settings" class="led-colors-grid is-hidden">
+                <label class="led-color-item"><span>Czuwanie</span><input class="led-color" data-slot="1" type="color" value="#22c55e"></label>
+                <label class="led-color-item"><span>Kliknięcie</span><input class="led-color" data-slot="2" type="color" value="#38bdf8"></label>
+                <label class="led-color-item"><span>Wgrywanie</span><input class="led-color" data-slot="3" type="color" value="#eab308"></label>
+                <label class="led-color-item"><span>Zapis flash</span><input class="led-color" data-slot="4" type="color" value="#a855f7"></label>
+                <label class="led-color-item"><span>Błąd</span><input class="led-color" data-slot="5" type="color" value="#ef4444"></label>
+            </div>
+        </section>
+
+        <footer class="site-footer">
+            <a href="https://kripusek.top/hardware.html">← powrót na kripusek.top</a>
+        </footer>
+    </div>
+
+    <script>
+        (function () {
+            const btn = document.getElementById("theme-toggle");
+            const modes = ["auto", "light", "dark"];
+            const labels = { auto: "Motyw: Auto", light: "Motyw: Jasny", dark: "Motyw: Ciemny" };
+            let current = localStorage.getItem("krip_theme_mode") || "auto";
+            if (!modes.includes(current)) current = "auto";
+            function apply(m) {
+                current = m;
+                localStorage.setItem("krip_theme_mode", m);
+                if (m === "auto") document.documentElement.removeAttribute("data-theme");
+                else document.documentElement.setAttribute("data-theme", m);
+                btn.textContent = labels[m];
+            }
+            apply(current);
+            btn.addEventListener("click", () => apply(modes[(modes.indexOf(current) + 1) % modes.length]));
+        })();
+    </script>
+    <script src="app.js"></script>
+</body>
+</html>
