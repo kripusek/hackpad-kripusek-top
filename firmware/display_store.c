@@ -11,30 +11,31 @@
 #include "pico/flash.h"
 #include "pico/stdlib.h"
 
-#define DISPLAY_MAGIC       0x4B524446u
-#define DISPLAY_VERSION     1u
-#define DISPLAY_FLASH_SIZE   (9u * FLASH_SECTOR_SIZE)
+#define DISPLAY_MAGIC        0x4B524446u
+#define DISPLAY_VERSION      2u
+// 32 sectors = 128 KB (last sector is reserved for settings.c)
+#define DISPLAY_FLASH_SIZE   (32u * FLASH_SECTOR_SIZE)
 #define DISPLAY_FLASH_OFFSET (PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE - DISPLAY_FLASH_SIZE)
 
 typedef struct __attribute__((packed)) {
     uint32_t magic;
     uint16_t version;
-    uint16_t size;
+    uint32_t size;
     uint8_t frame_count;
-    uint8_t reserved[3];
+    uint8_t reserved;
     uint8_t frames[DISPLAY_MAX_FRAMES][DISPLAY_FRAME_BYTES];
     uint32_t checksum;
 } display_blob_t;
 
 _Static_assert(sizeof(display_blob_t) <= DISPLAY_FLASH_SIZE, "display data does not fit flash area");
 
-static display_blob_t current_blob;
-static display_blob_t pending_blob;
+static uint8_t flash_image[DISPLAY_FLASH_SIZE] __attribute__((aligned(256)));
+static uint8_t default_frames[4][DISPLAY_FRAME_BYTES];
+static bool flash_valid = false;
 static bool upload_in_progress = false;
 static bool save_pending = false;
 static uint32_t upload_started_ms = 0;
 static uint32_t current_revision = 1;
-static uint8_t flash_image[DISPLAY_FLASH_SIZE] __attribute__((aligned(256)));
 
 static uint32_t hash_data(const uint8_t *data, size_t length) {
     uint32_t hash = 2166136261u;
@@ -61,43 +62,39 @@ static void default_set_pixel(uint8_t *frame, int x, int y) {
     frame[(y / 8) * 128 + x] |= (uint8_t)(1u << (y & 7));
 }
 
-static void load_defaults(void) {
-    memset(&current_blob, 0, sizeof(current_blob));
-    current_blob.magic = DISPLAY_MAGIC;
-    current_blob.version = DISPLAY_VERSION;
-    current_blob.size = sizeof(current_blob);
-    current_blob.frame_count = 4;
-
+static void init_defaults(void) {
+    memset(default_frames, 0, sizeof(default_frames));
     uint32_t rng = 0x4B524950u;
     for (int frame = 0; frame < 4; frame++) {
         for (int dot = 0; dot < 14; dot++) {
-            int x = default_random(&rng) % 128;
-            int y = default_random(&rng) % 32;
-            default_set_pixel(current_blob.frames[frame], x, y);
+            int x = (int)(default_random(&rng) % 128u);
+            int y = (int)(default_random(&rng) % 32u);
+            default_set_pixel(default_frames[frame], x, y);
             if ((default_random(&rng) & 3u) == 0) {
-                default_set_pixel(current_blob.frames[frame], x + 1, y);
+                default_set_pixel(default_frames[frame], x + 1, y);
             }
         }
     }
-
-    current_blob.checksum = calculate_checksum(&current_blob);
 }
 
-static bool load_from_flash(void) {
-    const display_blob_t *stored = (const display_blob_t *)(XIP_BASE + DISPLAY_FLASH_OFFSET);
-    display_blob_t temp;
-    memcpy(&temp, stored, sizeof(temp));
+static const display_blob_t *stored_blob(void) {
+    return (const display_blob_t *)(XIP_BASE + DISPLAY_FLASH_OFFSET);
+}
 
+static bool validate_flash(void) {
+    const display_blob_t *stored = stored_blob();
     if (
-        temp.magic != DISPLAY_MAGIC ||
-        temp.version != DISPLAY_VERSION ||
-        temp.size != sizeof(temp) ||
-        temp.frame_count == 0 ||
-        temp.frame_count > DISPLAY_MAX_FRAMES ||
-        temp.checksum != calculate_checksum(&temp)
-    ) return false;
-
-    current_blob = temp;
+        stored->magic != DISPLAY_MAGIC ||
+        stored->version != DISPLAY_VERSION ||
+        stored->size != sizeof(display_blob_t) ||
+        stored->frame_count == 0 ||
+        stored->frame_count > DISPLAY_MAX_FRAMES ||
+        stored->checksum != calculate_checksum(stored)
+    ) {
+        flash_valid = false;
+        return false;
+    }
+    flash_valid = true;
     return true;
 }
 
@@ -114,28 +111,27 @@ static void flash_write_callback(void *param) {
 }
 
 static bool save_pending_blob(void) {
-    memset(flash_image, 0xFF, sizeof(flash_image));
-    memcpy(flash_image, &pending_blob, sizeof(pending_blob));
-
     flash_write_params_t params = {
         .offset = DISPLAY_FLASH_OFFSET,
         .data = flash_image,
         .length = DISPLAY_FLASH_SIZE
     };
-
-    return flash_safe_execute(flash_write_callback, &params, UINT32_MAX) == PICO_OK;
+    bool ok = flash_safe_execute(flash_write_callback, &params, UINT32_MAX) == PICO_OK;
+    if (ok) validate_flash();
+    return ok;
 }
 
 void display_store_init(void) {
     upload_in_progress = false;
     save_pending = false;
-    if (!load_from_flash()) load_defaults();
+    init_defaults();
+    validate_flash();
     current_revision++;
 }
 
 void display_store_task(void) {
     uint32_t now = to_ms_since_boot(get_absolute_time());
-    if (upload_in_progress && now - upload_started_ms > 30000) {
+    if (upload_in_progress && now - upload_started_ms > 60000) {
         display_store_cancel_upload();
     }
     if (!save_pending) return;
@@ -143,18 +139,26 @@ void display_store_task(void) {
 }
 
 uint8_t display_store_get_frame_count(void) {
-    return current_blob.frame_count;
+    if (flash_valid) return stored_blob()->frame_count;
+    return 4;
 }
 
 const uint8_t *display_store_get_frame(uint8_t index) {
-    if (index >= current_blob.frame_count) return NULL;
-    return current_blob.frames[index];
+    if (flash_valid) {
+        const display_blob_t *stored = stored_blob();
+        if (index >= stored->frame_count) return NULL;
+        return stored->frames[index];
+    }
+    if (index >= 4) return NULL;
+    return default_frames[index];
 }
 
 bool display_store_begin_upload(uint8_t frame_count) {
     if (frame_count == 0 || frame_count > DISPLAY_MAX_FRAMES) return false;
-    memset(current_blob.frames, 0, sizeof(current_blob.frames));
-    current_blob.frame_count = frame_count;
+    memset(flash_image, 0xFF, sizeof(flash_image));
+    display_blob_t *work = (display_blob_t *)flash_image;
+    memset(work, 0, sizeof(display_blob_t));
+    work->frame_count = frame_count;
     upload_in_progress = true;
     upload_started_ms = to_ms_since_boot(get_absolute_time());
     return true;
@@ -162,21 +166,22 @@ bool display_store_begin_upload(uint8_t frame_count) {
 
 bool display_store_write_chunk(uint8_t frame, uint16_t offset, const uint8_t *data, size_t length) {
     if (!upload_in_progress || data == NULL) return false;
-    if (frame >= current_blob.frame_count) return false;
+    display_blob_t *work = (display_blob_t *)flash_image;
+    if (frame >= work->frame_count) return false;
     if (offset >= DISPLAY_FRAME_BYTES) return false;
     if (offset + length > DISPLAY_FRAME_BYTES) return false;
-    memcpy(&current_blob.frames[frame][offset], data, length);
+    memcpy(&work->frames[frame][offset], data, length);
     upload_started_ms = to_ms_since_boot(get_absolute_time());
     return true;
 }
 
 bool display_store_commit_upload(void) {
     if (!upload_in_progress) return false;
-    current_blob.magic = DISPLAY_MAGIC;
-    current_blob.version = DISPLAY_VERSION;
-    current_blob.size = sizeof(current_blob);
-    current_blob.checksum = calculate_checksum(&current_blob);
-    pending_blob = current_blob;
+    display_blob_t *work = (display_blob_t *)flash_image;
+    work->magic = DISPLAY_MAGIC;
+    work->version = DISPLAY_VERSION;
+    work->size = sizeof(display_blob_t);
+    work->checksum = calculate_checksum(work);
     upload_in_progress = false;
     save_pending = true;
     current_revision++;
@@ -185,8 +190,6 @@ bool display_store_commit_upload(void) {
 
 void display_store_cancel_upload(void) {
     upload_in_progress = false;
-    if (save_pending) current_blob = pending_blob;
-    else if (!load_from_flash()) load_defaults();
     current_revision++;
 }
 

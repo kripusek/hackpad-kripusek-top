@@ -68,7 +68,7 @@
     const OLED_WIDTH = 128;
     const OLED_HEIGHT = 32;
     const FRAME_BYTES = 512;
-    const MAX_FRAMES = 64;
+    const MAX_FRAMES = 250;
     const EDIT_SCALE = 4;
     const CMD_TIMEOUT_MS = 2500;
 
@@ -639,11 +639,42 @@
         });
     }
 
+    async function decodeGifFile(file) {
+        const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type: file.type || "image/gif" });
+        await decoder.tracks.ready;
+        const track = decoder.tracks.selectedTrack;
+        const total = track ? track.frameCount : 1;
+        const count = Math.max(1, Math.min(MAX_FRAMES, total));
+        const nextFrames = [];
+
+        for (let i = 0; i < count; i++) {
+            const srcIndex = count === total ? i : Math.floor((i / count) * total);
+            const res = await decoder.decode({ frameIndex: srcIndex });
+            const frame = res.image;
+            nextFrames.push(sourceToFrame(frame, frame.displayWidth || OLED_WIDTH, frame.displayHeight || OLED_HEIGHT));
+            frame.close();
+        }
+        decoder.close();
+        return nextFrames;
+    }
+
     async function loadImageFiles(fileList) {
         const files = Array.from(fileList || []).slice(0, MAX_FRAMES);
         if (files.length === 0) return;
         stopPreview();
         try {
+            if (files.length === 1 && (files[0].type === "image/gif" || /\.gif$/i.test(files[0].name)) && "ImageDecoder" in window) {
+                showMessage("Dekodowanie GIF...");
+                const gifFrames = await decodeGifFile(files[0]);
+                if (gifFrames.length > 0) {
+                    frames = gifFrames;
+                    currentFrame = 0;
+                    lastLoadedImage = null;
+                    renderEditor();
+                    showMessage(`Zaimportowano GIF (${frames.length} ${pluralKlatka(frames.length)}) ✓`);
+                    return;
+                }
+            }
             if (files.length === 1) {
                 const img = await loadSingleImage(files[0]);
                 lastLoadedImage = img;
@@ -663,7 +694,7 @@
             showMessage(`Zaimportowano ${frames.length} ${pluralKlatka(frames.length)} ✓`);
         } catch (err) {
             console.error(err);
-            showMessage("Nie udało się wczytać obrazka");
+            showMessage("Nie udało się wczytać obrazka / GIF-a");
         }
     }
 

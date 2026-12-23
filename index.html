@@ -440,12 +440,12 @@
             </div>
             <div class="oled-controls">
                 <div class="ctrl-group">
-                    <button id="import-image" class="pad-btn" type="button">Wczytaj obrazki (1–64)</button>
-                    <input id="image-file" type="file" accept="image/*" multiple class="is-hidden">
+                    <button id="import-image" class="pad-btn" type="button">Wczytaj obrazki / GIF (1–250)</button>
+                    <input id="image-file" type="file" accept="image/*,.gif" multiple class="is-hidden">
                     <button id="import-video" class="pad-btn" type="button">Konwertuj MP4 / wideo</button>
                     <input id="video-file" type="file" accept="video/mp4,video/webm,video/*" class="is-hidden">
                     <label class="key-label" for="video-frames">Klatek:</label>
-                    <input id="video-frames" type="number" min="2" max="64" value="16" class="pad-input mono-num" style="min-width:64px;width:64px;">
+                    <input id="video-frames" type="number" min="2" max="250" value="24" class="pad-input mono-num" style="min-width:68px;width:68px;">
                 </div>
                 <div class="ctrl-group">
                     <label class="key-label" for="img-threshold">Próg:</label>

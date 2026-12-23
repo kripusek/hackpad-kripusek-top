@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define DISPLAY_FRAME_BYTES 512
-#define DISPLAY_MAX_FRAMES  64
+#define DISPLAY_MAX_FRAMES  250
 
 void display_store_init(void);
 void display_store_task(void);
