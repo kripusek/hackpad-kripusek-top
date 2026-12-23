@@ -55,6 +55,7 @@
     const videoFramesInput = document.getElementById("video-frames");
     const imgThreshold = document.getElementById("img-threshold");
     const imgDither = document.getElementById("img-dither");
+    const imgInvert = document.getElementById("img-invert");
     const oledTextInput = document.getElementById("oled-text-input");
     const stampTextBtn = document.getElementById("stamp-text");
     const loadFramesButton = document.getElementById("load-frames");
@@ -595,16 +596,17 @@
 
         const threshold = Number(imgThreshold.value) || 128;
         const dither = imgDither.checked;
+        const invert = imgInvert.checked;
         const dst = new Uint8Array(FRAME_BYTES);
 
         for (let y = 0; y < OLED_HEIGHT; y++) {
             for (let x = 0; x < OLED_WIDTH; x++) {
                 const idx = y * OLED_WIDTH + x;
                 const oldVal = lum[idx];
-                const on = oldVal >= threshold;
+                const on = invert ? (oldVal < threshold) : (oldVal >= threshold);
                 setPixel(dst, x, y, on);
                 if (dither) {
-                    const err = oldVal - (on ? 255 : 0);
+                    const err = oldVal - ((oldVal >= threshold) ? 255 : 0);
                     if (x + 1 < OLED_WIDTH) lum[idx + 1] += err * (7 / 16);
                     if (y + 1 < OLED_HEIGHT) {
                         if (x > 0) lum[idx + OLED_WIDTH - 1] += err * (3 / 16);
@@ -640,18 +642,28 @@
     }
 
     async function decodeGifFile(file) {
-        const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type: file.type || "image/gif" });
+        const buf = await file.arrayBuffer();
+        const decoder = new ImageDecoder({ data: buf, type: file.type || "image/gif" });
         await decoder.tracks.ready;
+        if (decoder.completed) {
+            try { await decoder.completed; } catch (_) {}
+        }
         const track = decoder.tracks.selectedTrack;
         const total = track ? track.frameCount : 1;
-        const count = Math.max(1, Math.min(MAX_FRAMES, total));
-        const nextFrames = [];
+        const targetCount = Math.max(1, Math.min(MAX_FRAMES, total));
+        const keepSet = new Set();
+        for (let k = 0; k < targetCount; k++) {
+            keepSet.add(targetCount === total ? k : Math.floor((k / targetCount) * total));
+        }
 
-        for (let i = 0; i < count; i++) {
-            const srcIndex = count === total ? i : Math.floor((i / count) * total);
-            const res = await decoder.decode({ frameIndex: srcIndex });
+        const nextFrames = [];
+        for (let i = 0; i < total; i++) {
+            const res = await decoder.decode({ frameIndex: i, completeFramesOnly: true });
             const frame = res.image;
-            nextFrames.push(sourceToFrame(frame, frame.displayWidth || OLED_WIDTH, frame.displayHeight || OLED_HEIGHT));
+            if (keepSet.has(i)) {
+                if (i % 5 === 0) showMessage(`Dekodowanie GIF: ${nextFrames.length + 1} / ${targetCount}...`);
+                nextFrames.push(sourceToFrame(frame, frame.displayWidth || OLED_WIDTH, frame.displayHeight || OLED_HEIGHT));
+            }
             frame.close();
         }
         decoder.close();
@@ -761,6 +773,7 @@
     });
     imgThreshold.addEventListener("input", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
     imgDither.addEventListener("change", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
+    imgInvert.addEventListener("change", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
 
     document.addEventListener("paste", (event) => {
         const items = event.clipboardData && event.clipboardData.items;
