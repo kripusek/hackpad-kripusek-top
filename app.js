@@ -50,12 +50,19 @@
     const previewAnimation = document.getElementById("preview-animation");
     const importImageBtn = document.getElementById("import-image");
     const imageFileInput = document.getElementById("image-file");
+    const importVideoBtn = document.getElementById("import-video");
+    const videoFileInput = document.getElementById("video-file");
+    const videoFramesInput = document.getElementById("video-frames");
     const imgThreshold = document.getElementById("img-threshold");
     const imgDither = document.getElementById("img-dither");
     const oledTextInput = document.getElementById("oled-text-input");
     const stampTextBtn = document.getElementById("stamp-text");
     const loadFramesButton = document.getElementById("load-frames");
     const saveFramesButton = document.getElementById("save-frames");
+    const importAnimBinBtn = document.getElementById("import-anim-bin");
+    const animBinFileInput = document.getElementById("anim-bin-file");
+    const exportAnimBinBtn = document.getElementById("export-anim-bin");
+    const exportSheetPngBtn = document.getElementById("export-sheet-png");
     const downloadBinButton = document.getElementById("download-bin");
 
     const OLED_WIDTH = 128;
@@ -562,9 +569,8 @@
     shiftUpBtn.addEventListener("click", () => shiftCurrentFrame(0, -1));
     shiftDownBtn.addEventListener("click", () => shiftCurrentFrame(0, 1));
 
-    // Image -> 128x32 OLED converter
-    function applyImageToFrame(img) {
-        stopPreview();
+    // Image / Video -> 128x32 OLED converter
+    function sourceToFrame(source, srcW, srcH) {
         const off = document.createElement("canvas");
         off.width = OLED_WIDTH;
         off.height = OLED_HEIGHT;
@@ -572,12 +578,12 @@
         octx.fillStyle = "#000000";
         octx.fillRect(0, 0, OLED_WIDTH, OLED_HEIGHT);
 
-        const scale = Math.min(OLED_WIDTH / img.width, OLED_HEIGHT / img.height);
-        const w = Math.round(img.width * scale);
-        const h = Math.round(img.height * scale);
+        const scale = Math.min(OLED_WIDTH / srcW, OLED_HEIGHT / srcH);
+        const w = Math.round(srcW * scale);
+        const h = Math.round(srcH * scale);
         const ox = Math.floor((OLED_WIDTH - w) / 2);
         const oy = Math.floor((OLED_HEIGHT - h) / 2);
-        octx.drawImage(img, ox, oy, w, h);
+        octx.drawImage(source, ox, oy, w, h);
 
         const imgData = octx.getImageData(0, 0, OLED_WIDTH, OLED_HEIGHT).data;
         const lum = new Float32Array(OLED_WIDTH * OLED_HEIGHT);
@@ -608,32 +614,118 @@
                 }
             }
         }
-        frames[currentFrame] = dst;
+        return dst;
+    }
+
+    function applyImageToFrame(img) {
+        stopPreview();
+        frames[currentFrame] = sourceToFrame(img, img.width, img.height);
         renderEditor();
     }
 
-    function loadImageFile(file) {
-        if (!file) return;
-        const url = URL.createObjectURL(file);
-        const img = new Image();
-        img.onload = () => {
-            lastLoadedImage = img;
-            applyImageToFrame(img);
-            showMessage("Obrazek przekonwertowany na 128×32");
-            URL.revokeObjectURL(url);
-        };
-        img.onerror = () => {
-            URL.revokeObjectURL(url);
+    function loadSingleImage(file) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+                URL.revokeObjectURL(url);
+                resolve(img);
+            };
+            img.onerror = () => {
+                URL.revokeObjectURL(url);
+                reject(new Error("Błąd wczytywania obrazka"));
+            };
+            img.src = url;
+        });
+    }
+
+    async function loadImageFiles(fileList) {
+        const files = Array.from(fileList || []).slice(0, MAX_FRAMES);
+        if (files.length === 0) return;
+        stopPreview();
+        try {
+            if (files.length === 1) {
+                const img = await loadSingleImage(files[0]);
+                lastLoadedImage = img;
+                applyImageToFrame(img);
+                showMessage("Obrazek przekonwertowany na 128×32");
+                return;
+            }
+            const nextFrames = [];
+            for (const file of files) {
+                const img = await loadSingleImage(file);
+                nextFrames.push(sourceToFrame(img, img.width, img.height));
+            }
+            frames = nextFrames;
+            currentFrame = 0;
+            lastLoadedImage = null;
+            renderEditor();
+            showMessage(`Zaimportowano ${frames.length} ${pluralKlatka(frames.length)} ✓`);
+        } catch (err) {
+            console.error(err);
             showMessage("Nie udało się wczytać obrazka");
-        };
-        img.src = url;
+        }
+    }
+
+    async function convertVideoToFrames(file) {
+        if (!file) return;
+        stopPreview();
+        const targetCount = Math.max(2, Math.min(MAX_FRAMES, Number(videoFramesInput.value) || 8));
+        videoFramesInput.value = String(targetCount);
+
+        const url = URL.createObjectURL(file);
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "auto";
+        video.src = url;
+
+        importVideoBtn.disabled = true;
+        try {
+            await new Promise((resolve, reject) => {
+                video.onloadedmetadata = resolve;
+                video.onerror = () => reject(new Error("Nieobsługiwany plik wideo"));
+            });
+
+            const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1;
+            const converted = [];
+            for (let i = 0; i < targetCount; i++) {
+                showMessage(`Konwersja MP4: klatka ${i + 1} / ${targetCount}...`);
+                const t = targetCount === 1 ? 0 : (i / targetCount) * Math.max(0.05, duration - 0.05);
+                await new Promise((resolve, reject) => {
+                    video.onseeked = resolve;
+                    video.onerror = reject;
+                    video.currentTime = t;
+                });
+                converted.push(sourceToFrame(video, video.videoWidth || OLED_WIDTH, video.videoHeight || OLED_HEIGHT));
+            }
+
+            frames = converted;
+            currentFrame = 0;
+            lastLoadedImage = null;
+            renderEditor();
+            showMessage(`Przekonwertowano wideo na ${frames.length} ${pluralKlatka(frames.length)} ✓`);
+        } catch (err) {
+            console.error(err);
+            showMessage("Nie udało się przekonwertować wideo");
+        } finally {
+            importVideoBtn.disabled = false;
+            URL.revokeObjectURL(url);
+        }
     }
 
     importImageBtn.addEventListener("click", () => imageFileInput.click());
     imageFileInput.addEventListener("change", () => {
-        if (imageFileInput.files && imageFileInput.files[0]) {
-            loadImageFile(imageFileInput.files[0]);
+        if (imageFileInput.files && imageFileInput.files.length > 0) {
+            loadImageFiles(imageFileInput.files);
             imageFileInput.value = "";
+        }
+    });
+    importVideoBtn.addEventListener("click", () => videoFileInput.click());
+    videoFileInput.addEventListener("change", () => {
+        if (videoFileInput.files && videoFileInput.files[0]) {
+            convertVideoToFrames(videoFileInput.files[0]);
+            videoFileInput.value = "";
         }
     });
     imgThreshold.addEventListener("input", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
@@ -644,7 +736,7 @@
         if (!items) return;
         for (const item of items) {
             if (item.type.startsWith("image/")) {
-                loadImageFile(item.getAsFile());
+                loadImageFiles([item.getAsFile()]);
                 break;
             }
         }
@@ -912,6 +1004,66 @@
     downloadBinButton.addEventListener("click", () => {
         const blob = new Blob([frames[currentFrame]], { type: "application/octet-stream" });
         triggerDownload(blob, `krippad-frame-${currentFrame + 1}.bin`);
+    });
+
+    exportAnimBinBtn.addEventListener("click", () => {
+        const combined = new Uint8Array(frames.length * FRAME_BYTES);
+        frames.forEach((frame, idx) => combined.set(frame, idx * FRAME_BYTES));
+        const blob = new Blob([combined], { type: "application/octet-stream" });
+        triggerDownload(blob, `krippad-anim-${frames.length}f.bin`);
+        showMessage(`Wyeksportowano animację (${frames.length} ${pluralKlatka(frames.length)})`);
+    });
+
+    importAnimBinBtn.addEventListener("click", () => animBinFileInput.click());
+    animBinFileInput.addEventListener("change", async () => {
+        const file = animBinFileInput.files && animBinFileInput.files[0];
+        animBinFileInput.value = "";
+        if (!file) return;
+        try {
+            const buf = new Uint8Array(await file.arrayBuffer());
+            if (buf.length < FRAME_BYTES || buf.length % FRAME_BYTES !== 0) {
+                showMessage("Niepoprawny plik .bin (rozmiar musi być wielokrotnością 512 B)");
+                return;
+            }
+            stopPreview();
+            const count = Math.min(MAX_FRAMES, buf.length / FRAME_BYTES);
+            const loaded = [];
+            for (let i = 0; i < count; i++) {
+                loaded.push(buf.slice(i * FRAME_BYTES, (i + 1) * FRAME_BYTES));
+            }
+            frames = loaded;
+            currentFrame = 0;
+            lastLoadedImage = null;
+            renderEditor();
+            showMessage(`Zaimportowano animację (${frames.length} ${pluralKlatka(frames.length)}) ✓`);
+        } catch (err) {
+            console.error(err);
+            showMessage("Błąd odczytu pliku .bin");
+        }
+    });
+
+    exportSheetPngBtn.addEventListener("click", () => {
+        const sheet = document.createElement("canvas");
+        sheet.width = OLED_WIDTH;
+        sheet.height = OLED_HEIGHT * frames.length;
+        const sctx = sheet.getContext("2d");
+        sctx.fillStyle = "#000000";
+        sctx.fillRect(0, 0, sheet.width, sheet.height);
+        sctx.fillStyle = "#ffffff";
+        frames.forEach((frame, fIdx) => {
+            const yOff = fIdx * OLED_HEIGHT;
+            for (let y = 0; y < OLED_HEIGHT; y++) {
+                for (let x = 0; x < OLED_WIDTH; x++) {
+                    if (getPixel(frame, x, y)) sctx.fillRect(x, yOff + y, 1, 1);
+                }
+            }
+        });
+        sheet.toBlob((blob) => {
+            if (blob) {
+                triggerDownload(blob, `krippad-sheet-${frames.length}f.png`);
+                showMessage("Wyeksportowano arkusz PNG");
+            }
+        }, "image/png");
     });
 
     exportBtn.addEventListener("click", () => {

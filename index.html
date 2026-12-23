@@ -440,8 +440,14 @@
             </div>
             <div class="oled-controls">
                 <div class="ctrl-group">
-                    <button id="import-image" class="pad-btn" type="button">Wczytaj obrazek</button>
-                    <input id="image-file" type="file" accept="image/*" class="is-hidden">
+                    <button id="import-image" class="pad-btn" type="button">Wczytaj obrazki (1–8)</button>
+                    <input id="image-file" type="file" accept="image/*" multiple class="is-hidden">
+                    <button id="import-video" class="pad-btn" type="button">Konwertuj MP4 / wideo</button>
+                    <input id="video-file" type="file" accept="video/mp4,video/webm,video/*" class="is-hidden">
+                    <label class="key-label" for="video-frames">Klatek:</label>
+                    <input id="video-frames" type="number" min="2" max="8" value="8" class="pad-input mono-num" style="min-width:64px;width:64px;">
+                </div>
+                <div class="ctrl-group">
                     <label class="key-label" for="img-threshold">Próg:</label>
                     <input id="img-threshold" type="range" min="20" max="235" step="5" value="128">
                     <label class="key-label"><input id="img-dither" type="checkbox" checked> Dithering</label>
@@ -454,6 +460,10 @@
             <div class="oled-controls">
                 <button id="load-frames" class="pad-btn" type="button">Odczytaj z pada</button>
                 <button id="save-frames" class="pad-btn primary" type="button">Zapisz animację na padzie</button>
+                <button id="import-anim-bin" class="pad-btn" type="button">Importuj animację (.bin)</button>
+                <input id="anim-bin-file" type="file" accept=".bin,application/octet-stream" class="is-hidden">
+                <button id="export-anim-bin" class="pad-btn" type="button">Eksportuj animację (.bin)</button>
+                <button id="export-sheet-png" class="pad-btn" type="button">Eksportuj arkusz (.png)</button>
                 <button id="download-bin" class="pad-btn" type="button">Pobierz klatkę (.bin)</button>
             </div>
             <p class="pad-note">Wskazówka: możesz też wkleić obrazek prosto ze schowka (Ctrl+V), żeby przerobić go na piksel-art 128×32.</p>
