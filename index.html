@@ -448,6 +448,12 @@
                     <input id="video-frames" type="number" min="2" max="250" value="24" class="pad-input mono-num" style="min-width:68px;width:68px;">
                 </div>
                 <div class="ctrl-group">
+                    <label class="key-label" for="img-fit">Dopasuj:</label>
+                    <select id="img-fit" class="pad-select" style="width:auto;">
+                        <option value="fit">Proporcje</option>
+                        <option value="cover">Wypełnij (przytnij)</option>
+                        <option value="stretch">Rozciągnij 128×32</option>
+                    </select>
                     <label class="key-label" for="img-algo">Algorytm:</label>
                     <select id="img-algo" class="pad-select" style="width:auto;">
                         <option value="atkinson">Atkinson (ostry OLED)</option>

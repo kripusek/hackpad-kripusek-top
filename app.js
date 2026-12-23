@@ -53,6 +53,7 @@
     const importVideoBtn = document.getElementById("import-video");
     const videoFileInput = document.getElementById("video-file");
     const videoFramesInput = document.getElementById("video-frames");
+    const imgFit = document.getElementById("img-fit");
     const imgAlgo = document.getElementById("img-algo");
     const imgThreshold = document.getElementById("img-threshold");
     const imgInvert = document.getElementById("img-invert");
@@ -376,7 +377,8 @@
     let lastPixel = null;
     let playing = false;
     let previewTimer = null;
-    let lastLoadedImage = null;
+    let sourceBitmaps = null; // ImageBitmap[] do przeliczania live (próg/algorytm/rozciągnięcie)
+    let sourceLums = null; // Float32Array[] cache dla aktualnego trybu dopasowania
 
     function pluralKlatka(count) {
         if (count === 1) return "klatka";
@@ -578,7 +580,7 @@
         [15,  7, 13,  5]
     ];
 
-    function sourceToFrame(source, srcW, srcH) {
+    function extractNormalizedLum(source, srcW, srcH) {
         const off = document.createElement("canvas");
         off.width = OLED_WIDTH;
         off.height = OLED_HEIGHT;
@@ -586,12 +588,19 @@
         octx.fillStyle = "#000000";
         octx.fillRect(0, 0, OLED_WIDTH, OLED_HEIGHT);
 
-        const scale = Math.min(OLED_WIDTH / srcW, OLED_HEIGHT / srcH);
-        const w = Math.round(srcW * scale);
-        const h = Math.round(srcH * scale);
-        const ox = Math.floor((OLED_WIDTH - w) / 2);
-        const oy = Math.floor((OLED_HEIGHT - h) / 2);
-        octx.drawImage(source, ox, oy, w, h);
+        const fit = imgFit ? imgFit.value : "fit";
+        if (fit === "stretch") {
+            octx.drawImage(source, 0, 0, OLED_WIDTH, OLED_HEIGHT);
+        } else {
+            const scale = fit === "cover"
+                ? Math.max(OLED_WIDTH / srcW, OLED_HEIGHT / srcH)
+                : Math.min(OLED_WIDTH / srcW, OLED_HEIGHT / srcH);
+            const w = Math.round(srcW * scale);
+            const h = Math.round(srcH * scale);
+            const ox = Math.floor((OLED_WIDTH - w) / 2);
+            const oy = Math.floor((OLED_HEIGHT - h) / 2);
+            octx.drawImage(source, ox, oy, w, h);
+        }
 
         const imgData = octx.getImageData(0, 0, OLED_WIDTH, OLED_HEIGHT).data;
         const lum = new Float32Array(OLED_WIDTH * OLED_HEIGHT);
@@ -614,7 +623,11 @@
                 lum[i] = ((lum[i] - minLum) / span) * 255;
             }
         }
+        return lum;
+    }
 
+    function quantizeLumToFrame(baseLum) {
+        const lum = new Float32Array(baseLum);
         const algo = imgAlgo.value;
         const threshold = Number(imgThreshold.value) || 128;
         const invert = imgInvert.checked;
@@ -646,7 +659,6 @@
                             if (x + 1 < OLED_WIDTH) lum[idx + OLED_WIDTH + 1] += err * (1 / 16);
                         }
                     } else {
-                        // Atkinson dithering: 6/8 błędu -> wyraźniejsze krawędzie na małym OLED
                         const step = err / 8;
                         if (x + 1 < OLED_WIDTH) lum[idx + 1] += step;
                         if (x + 2 < OLED_WIDTH) lum[idx + 2] += step;
@@ -665,6 +677,32 @@
         return dst;
     }
 
+    function clearSourceCache() {
+        if (sourceBitmaps) {
+            for (const bmp of sourceBitmaps) {
+                try { bmp.close(); } catch (_) {}
+            }
+        }
+        sourceBitmaps = null;
+        sourceLums = null;
+    }
+
+    function rebuildLumsFromBitmaps() {
+        if (!sourceBitmaps) return;
+        sourceLums = sourceBitmaps.map(bmp => extractNormalizedLum(bmp, bmp.width, bmp.height));
+    }
+
+    function reconvertSources(recalcFit = false) {
+        if (recalcFit && sourceBitmaps) rebuildLumsFromBitmaps();
+        if (!sourceLums || sourceLums.length === 0) return;
+        if (sourceLums.length === 1 && frames.length > 1) {
+            frames[currentFrame] = quantizeLumToFrame(sourceLums[0]);
+        } else {
+            frames = sourceLums.map(lum => quantizeLumToFrame(lum));
+        }
+        renderEditor();
+    }
+
     function applyDetectedFrameMs(rawMs) {
         if (!Number.isFinite(rawMs) || rawMs <= 0) return null;
         const clamped = Math.max(50, Math.min(2000, Math.round(rawMs / 50) * 50));
@@ -677,9 +715,12 @@
         return clamped;
     }
 
-    function applyImageToFrame(img) {
+    async function applyImageToFrame(img) {
         stopPreview();
-        frames[currentFrame] = sourceToFrame(img, img.width, img.height);
+        clearSourceCache();
+        sourceBitmaps = [await createImageBitmap(img)];
+        rebuildLumsFromBitmaps();
+        frames[currentFrame] = quantizeLumToFrame(sourceLums[0]);
         renderEditor();
     }
 
@@ -714,7 +755,7 @@
             keepSet.add(targetCount === total ? k : Math.floor((k / targetCount) * total));
         }
 
-        const nextFrames = [];
+        const nextBitmaps = [];
         let totalDurationUs = 0;
         let durationSamples = 0;
 
@@ -726,19 +767,19 @@
                 durationSamples++;
             }
             if (keepSet.has(i)) {
-                if (i % 5 === 0) showMessage(`Dekodowanie GIF: ${nextFrames.length + 1} / ${targetCount}...`);
-                nextFrames.push(sourceToFrame(frame, frame.displayWidth || OLED_WIDTH, frame.displayHeight || OLED_HEIGHT));
+                if (i % 5 === 0) showMessage(`Dekodowanie GIF: ${nextBitmaps.length + 1} / ${targetCount}...`);
+                nextBitmaps.push(await createImageBitmap(frame));
             }
             frame.close();
         }
         decoder.close();
 
         let detectedMs = null;
-        if (durationSamples > 0 && nextFrames.length > 0) {
+        if (durationSamples > 0 && nextBitmaps.length > 0) {
             const totalMs = (totalDurationUs / 1000) * (total / durationSamples);
-            detectedMs = applyDetectedFrameMs(totalMs / nextFrames.length);
+            detectedMs = applyDetectedFrameMs(totalMs / nextBitmaps.length);
         }
-        return { frames: nextFrames, frameMs: detectedMs };
+        return { bitmaps: nextBitmaps, frameMs: detectedMs };
     }
 
     async function loadImageFiles(fileList) {
@@ -749,10 +790,12 @@
             if (files.length === 1 && (files[0].type === "image/gif" || /\.gif$/i.test(files[0].name)) && "ImageDecoder" in window) {
                 showMessage("Dekodowanie GIF...");
                 const result = await decodeGifFile(files[0]);
-                if (result.frames.length > 0) {
-                    frames = result.frames;
+                if (result.bitmaps.length > 0) {
+                    clearSourceCache();
+                    sourceBitmaps = result.bitmaps;
+                    rebuildLumsFromBitmaps();
+                    frames = sourceLums.map(lum => quantizeLumToFrame(lum));
                     currentFrame = 0;
-                    lastLoadedImage = null;
                     renderEditor();
                     const fpsText = result.frameMs ? ` · ${result.frameMs} ms (~${(1000 / result.frameMs).toFixed(1)} FPS)` : "";
                     showMessage(`Zaimportowano GIF (${frames.length} ${pluralKlatka(frames.length)}${fpsText}) ✓`);
@@ -761,19 +804,20 @@
             }
             if (files.length === 1) {
                 const img = await loadSingleImage(files[0]);
-                lastLoadedImage = img;
-                applyImageToFrame(img);
+                await applyImageToFrame(img);
                 showMessage("Obrazek przekonwertowany na 128×32");
                 return;
             }
-            const nextFrames = [];
+            const nextBitmaps = [];
             for (const file of files) {
                 const img = await loadSingleImage(file);
-                nextFrames.push(sourceToFrame(img, img.width, img.height));
+                nextBitmaps.push(await createImageBitmap(img));
             }
-            frames = nextFrames;
+            clearSourceCache();
+            sourceBitmaps = nextBitmaps;
+            rebuildLumsFromBitmaps();
+            frames = sourceLums.map(lum => quantizeLumToFrame(lum));
             currentFrame = 0;
-            lastLoadedImage = null;
             renderEditor();
             showMessage(`Zaimportowano ${frames.length} ${pluralKlatka(frames.length)} ✓`);
         } catch (err) {
@@ -803,7 +847,7 @@
             });
 
             const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1;
-            const converted = [];
+            const convertedBitmaps = [];
             for (let i = 0; i < targetCount; i++) {
                 showMessage(`Konwersja MP4: klatka ${i + 1} / ${targetCount}...`);
                 const t = targetCount === 1 ? 0 : (i / targetCount) * Math.max(0.05, duration - 0.05);
@@ -812,12 +856,14 @@
                     video.onerror = reject;
                     video.currentTime = t;
                 });
-                converted.push(sourceToFrame(video, video.videoWidth || OLED_WIDTH, video.videoHeight || OLED_HEIGHT));
+                convertedBitmaps.push(await createImageBitmap(video));
             }
 
-            frames = converted;
+            clearSourceCache();
+            sourceBitmaps = convertedBitmaps;
+            rebuildLumsFromBitmaps();
+            frames = sourceLums.map(lum => quantizeLumToFrame(lum));
             currentFrame = 0;
-            lastLoadedImage = null;
             const detectedMs = applyDetectedFrameMs((duration * 1000) / frames.length);
             renderEditor();
             const fpsText = detectedMs ? ` · ${detectedMs} ms (~${(1000 / detectedMs).toFixed(1)} FPS)` : "";
@@ -845,9 +891,10 @@
             videoFileInput.value = "";
         }
     });
-    imgAlgo.addEventListener("change", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
-    imgThreshold.addEventListener("input", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
-    imgInvert.addEventListener("change", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
+    if (imgFit) imgFit.addEventListener("change", () => reconvertSources(true));
+    imgAlgo.addEventListener("change", () => reconvertSources(false));
+    imgThreshold.addEventListener("input", () => reconvertSources(false));
+    imgInvert.addEventListener("change", () => reconvertSources(false));
 
     document.addEventListener("paste", (event) => {
         const items = event.clipboardData && event.clipboardData.items;
@@ -1060,6 +1107,7 @@
 
             if (!connected || gen !== pollGeneration) return;
             frames = loadedFrames;
+            clearSourceCache();
             currentFrame = 0;
             showMessage("Klatki wczytane z pada");
         } finally {
@@ -1150,8 +1198,8 @@
                 loaded.push(buf.slice(i * FRAME_BYTES, (i + 1) * FRAME_BYTES));
             }
             frames = loaded;
+            clearSourceCache();
             currentFrame = 0;
-            lastLoadedImage = null;
             renderEditor();
             showMessage(`Zaimportowano animację (${frames.length} ${pluralKlatka(frames.length)}) ✓`);
         } catch (err) {
