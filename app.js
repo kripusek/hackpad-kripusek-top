@@ -1,6 +1,8 @@
 // Krip-pad Studio — WebSerial (połączenie USB jak w micro:bit)
 (function () {
     const connectBtn = document.getElementById("connect-btn");
+    const importBtn = document.getElementById("import-json");
+    const importFileInput = document.getElementById("import-json-file");
     const exportBtn = document.getElementById("export-json");
     const deviceNameEl = document.getElementById("device-name");
     const webserialWarning = document.getElementById("webserial-warning");
@@ -10,6 +12,7 @@
 
     const keyElements = document.querySelectorAll(".key");
     const selects = document.querySelectorAll(".key-select");
+    const presetButtons = document.querySelectorAll(".key-preset");
     const displayMode = document.getElementById("display-mode");
     const displaySpeed = document.getElementById("display-speed");
     const speedValue = document.getElementById("speed-value");
@@ -34,12 +37,23 @@
     const eraseTool = document.getElementById("erase-tool");
     const clearFrame = document.getElementById("clear-frame");
     const invertFrame = document.getElementById("invert-frame");
+    const flipFrame = document.getElementById("flip-frame");
+    const shiftLeftBtn = document.getElementById("shift-left");
+    const shiftUpBtn = document.getElementById("shift-up");
+    const shiftDownBtn = document.getElementById("shift-down");
+    const shiftRightBtn = document.getElementById("shift-right");
     const prevFrame = document.getElementById("prev-frame");
     const nextFrame = document.getElementById("next-frame");
     const addFrame = document.getElementById("add-frame");
     const duplicateFrame = document.getElementById("duplicate-frame");
     const deleteFrame = document.getElementById("delete-frame");
     const previewAnimation = document.getElementById("preview-animation");
+    const importImageBtn = document.getElementById("import-image");
+    const imageFileInput = document.getElementById("image-file");
+    const imgThreshold = document.getElementById("img-threshold");
+    const imgDither = document.getElementById("img-dither");
+    const oledTextInput = document.getElementById("oled-text-input");
+    const stampTextBtn = document.getElementById("stamp-text");
     const loadFramesButton = document.getElementById("load-frames");
     const saveFramesButton = document.getElementById("save-frames");
     const downloadBinButton = document.getElementById("download-bin");
@@ -87,7 +101,7 @@
         if (messageTimer !== null) clearTimeout(messageTimer);
         messageTimer = setTimeout(() => {
             message.textContent = "Kliknij „Połącz przez USB” i wybierz swojego Krip-pada z listy urządzeń (jak w micro:bit).";
-        }, 2400);
+        }, 2600);
     }
 
     // WebSerial transport
@@ -215,7 +229,7 @@
             port.addEventListener("disconnect", () => disconnectPort("Odłączono USB"));
             statusLoop(gen, true);
         } catch (err) {
-            if (err && err.name === "NotFoundError") return; // użytkownik anulował wybór
+            if (err && err.name === "NotFoundError") return;
             console.error(err);
             showMessage("Nie udało się otworzyć portu USB");
             await disconnectPort("Brak połączenia");
@@ -239,6 +253,28 @@
             } catch (err) {
                 console.error(err);
                 showMessage("Nie udało się zapisać klawisza");
+            }
+        });
+    }
+
+    for (const btn of presetButtons) {
+        btn.addEventListener("click", async () => {
+            const codes = btn.dataset.keys.split(",").map(Number);
+            selects.forEach((select, i) => {
+                if (codes[i] !== undefined) select.value = String(codes[i]);
+            });
+            if (!connected) {
+                showMessage(`Ustawiono preset ${btn.textContent} (połącz USB, aby zapisać na padzie)`);
+                return;
+            }
+            try {
+                for (let i = 0; i < 4; i++) {
+                    await sendOK(`SET_KEY ${i} ${codes[i]}`);
+                }
+                showMessage(`Zapisano preset ${btn.textContent} ✓`);
+            } catch (err) {
+                console.error(err);
+                showMessage("Błąd zapisu presetu");
             }
         });
     }
@@ -332,6 +368,7 @@
     let lastPixel = null;
     let playing = false;
     let previewTimer = null;
+    let lastLoadedImage = null;
 
     function pluralKlatka(count) {
         if (count === 1) return "klatka";
@@ -344,6 +381,11 @@
         loadFramesButton.disabled = locked;
         clearFrame.disabled = locked;
         invertFrame.disabled = locked;
+        flipFrame.disabled = locked;
+        shiftLeftBtn.disabled = locked;
+        shiftUpBtn.disabled = locked;
+        shiftDownBtn.disabled = locked;
+        shiftRightBtn.disabled = locked;
         prevFrame.disabled = locked;
         nextFrame.disabled = locked;
         previewAnimation.disabled = locked;
@@ -483,6 +525,159 @@
         const frame = frames[currentFrame];
         for (let i = 0; i < frame.length; i++) frame[i] = (~frame[i]) & 0xff;
         renderEditor();
+    });
+
+    flipFrame.addEventListener("click", () => {
+        if (busyWithFrames) return;
+        stopPreview();
+        const src = frames[currentFrame];
+        const dst = new Uint8Array(FRAME_BYTES);
+        for (let y = 0; y < OLED_HEIGHT; y++) {
+            for (let x = 0; x < OLED_WIDTH; x++) {
+                setPixel(dst, OLED_WIDTH - 1 - x, y, getPixel(src, x, y));
+            }
+        }
+        frames[currentFrame] = dst;
+        renderEditor();
+    });
+
+    function shiftCurrentFrame(dx, dy) {
+        if (busyWithFrames) return;
+        stopPreview();
+        const src = frames[currentFrame];
+        const dst = new Uint8Array(FRAME_BYTES);
+        for (let y = 0; y < OLED_HEIGHT; y++) {
+            for (let x = 0; x < OLED_WIDTH; x++) {
+                if (getPixel(src, x, y)) {
+                    setPixel(dst, x + dx, y + dy, true);
+                }
+            }
+        }
+        frames[currentFrame] = dst;
+        renderEditor();
+    }
+
+    shiftLeftBtn.addEventListener("click", () => shiftCurrentFrame(-1, 0));
+    shiftRightBtn.addEventListener("click", () => shiftCurrentFrame(1, 0));
+    shiftUpBtn.addEventListener("click", () => shiftCurrentFrame(0, -1));
+    shiftDownBtn.addEventListener("click", () => shiftCurrentFrame(0, 1));
+
+    // Image -> 128x32 OLED converter
+    function applyImageToFrame(img) {
+        stopPreview();
+        const off = document.createElement("canvas");
+        off.width = OLED_WIDTH;
+        off.height = OLED_HEIGHT;
+        const octx = off.getContext("2d");
+        octx.fillStyle = "#000000";
+        octx.fillRect(0, 0, OLED_WIDTH, OLED_HEIGHT);
+
+        const scale = Math.min(OLED_WIDTH / img.width, OLED_HEIGHT / img.height);
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
+        const ox = Math.floor((OLED_WIDTH - w) / 2);
+        const oy = Math.floor((OLED_HEIGHT - h) / 2);
+        octx.drawImage(img, ox, oy, w, h);
+
+        const imgData = octx.getImageData(0, 0, OLED_WIDTH, OLED_HEIGHT).data;
+        const lum = new Float32Array(OLED_WIDTH * OLED_HEIGHT);
+        for (let i = 0; i < lum.length; i++) {
+            const p = i * 4;
+            const alpha = imgData[p + 3] / 255;
+            lum[i] = (0.299 * imgData[p] + 0.587 * imgData[p + 1] + 0.114 * imgData[p + 2]) * alpha;
+        }
+
+        const threshold = Number(imgThreshold.value) || 128;
+        const dither = imgDither.checked;
+        const dst = new Uint8Array(FRAME_BYTES);
+
+        for (let y = 0; y < OLED_HEIGHT; y++) {
+            for (let x = 0; x < OLED_WIDTH; x++) {
+                const idx = y * OLED_WIDTH + x;
+                const oldVal = lum[idx];
+                const on = oldVal >= threshold;
+                setPixel(dst, x, y, on);
+                if (dither) {
+                    const err = oldVal - (on ? 255 : 0);
+                    if (x + 1 < OLED_WIDTH) lum[idx + 1] += err * (7 / 16);
+                    if (y + 1 < OLED_HEIGHT) {
+                        if (x > 0) lum[idx + OLED_WIDTH - 1] += err * (3 / 16);
+                        lum[idx + OLED_WIDTH] += err * (5 / 16);
+                        if (x + 1 < OLED_WIDTH) lum[idx + OLED_WIDTH + 1] += err * (1 / 16);
+                    }
+                }
+            }
+        }
+        frames[currentFrame] = dst;
+        renderEditor();
+    }
+
+    function loadImageFile(file) {
+        if (!file) return;
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            lastLoadedImage = img;
+            applyImageToFrame(img);
+            showMessage("Obrazek przekonwertowany na 128×32");
+            URL.revokeObjectURL(url);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            showMessage("Nie udało się wczytać obrazka");
+        };
+        img.src = url;
+    }
+
+    importImageBtn.addEventListener("click", () => imageFileInput.click());
+    imageFileInput.addEventListener("change", () => {
+        if (imageFileInput.files && imageFileInput.files[0]) {
+            loadImageFile(imageFileInput.files[0]);
+            imageFileInput.value = "";
+        }
+    });
+    imgThreshold.addEventListener("input", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
+    imgDither.addEventListener("change", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
+
+    document.addEventListener("paste", (event) => {
+        const items = event.clipboardData && event.clipboardData.items;
+        if (!items) return;
+        for (const item of items) {
+            if (item.type.startsWith("image/")) {
+                loadImageFile(item.getAsFile());
+                break;
+            }
+        }
+    });
+
+    stampTextBtn.addEventListener("click", () => {
+        const text = oledTextInput.value.trim();
+        if (!text) return;
+        stopPreview();
+        const off = document.createElement("canvas");
+        off.width = OLED_WIDTH;
+        off.height = OLED_HEIGHT;
+        const octx = off.getContext("2d");
+        octx.fillStyle = "#000000";
+        octx.fillRect(0, 0, OLED_WIDTH, OLED_HEIGHT);
+        octx.fillStyle = "#ffffff";
+        octx.textAlign = "center";
+        octx.textBaseline = "middle";
+        const size = text.length <= 6 ? 24 : (text.length <= 10 ? 16 : 12);
+        octx.font = `bold ${size}px monospace`;
+        octx.fillText(text, OLED_WIDTH / 2, OLED_HEIGHT / 2 + 1);
+
+        const data = octx.getImageData(0, 0, OLED_WIDTH, OLED_HEIGHT).data;
+        const dst = new Uint8Array(FRAME_BYTES);
+        for (let y = 0; y < OLED_HEIGHT; y++) {
+            for (let x = 0; x < OLED_WIDTH; x++) {
+                const p = (y * OLED_WIDTH + x) * 4;
+                if (data[p] > 110) setPixel(dst, x, y, true);
+            }
+        }
+        frames[currentFrame] = dst;
+        renderEditor();
+        showMessage(`Wstawiono tekst "${text}"`);
     });
 
     prevFrame.addEventListener("click", () => {
@@ -732,6 +927,55 @@
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
         triggerDownload(blob, "krippad-config.json");
         showMessage("Wyeksportowano JSON");
+    });
+
+    importBtn.addEventListener("click", () => importFileInput.click());
+    importFileInput.addEventListener("change", async () => {
+        const file = importFileInput.files && importFileInput.files[0];
+        importFileInput.value = "";
+        if (!file) return;
+        try {
+            const data = JSON.parse(await file.text());
+            if (Array.isArray(data.keys)) {
+                selects.forEach((s, i) => {
+                    if (data.keys[i] !== undefined) s.value = String(data.keys[i]);
+                });
+            }
+            if (data.displayMode !== undefined) displayMode.value = String(data.displayMode);
+            if (data.frameMs !== undefined) {
+                displaySpeed.value = String(data.frameMs);
+                speedValue.textContent = `${data.frameMs} ms`;
+            }
+            if (data.idleMs !== undefined) {
+                idleTime.value = String(data.idleMs);
+                idleValue.textContent = `${(Number(data.idleMs) / 1000).toFixed(1)} s`;
+            }
+            if (data.ledMode !== undefined) {
+                ledMode.value = String(data.ledMode);
+                updateLedModeVisibility();
+            }
+            if (data.ledBrightness !== undefined) {
+                ledBrightness.value = String(data.ledBrightness);
+                ledBrightnessValue.textContent = `${data.ledBrightness}%`;
+            }
+            if (Array.isArray(data.framesHex) && data.framesHex.length > 0) {
+                frames = data.framesHex.slice(0, MAX_FRAMES).map(h => hexToBytes(h));
+                currentFrame = 0;
+                renderEditor();
+            }
+            if (connected) {
+                for (let i = 0; i < 4; i++) await sendOK(`SET_KEY ${i} ${Number(selects[i].value)}`);
+                await sendOK(`SET_DISPLAY ${Number(displayMode.value)} ${Number(displaySpeed.value)} ${Number(idleTime.value)}`);
+                await sendOK(`SET_LED_MODE ${Number(ledMode.value)}`);
+                await sendOK(`SET_LED_BRIGHTNESS ${Number(ledBrightness.value)}`);
+                showMessage("Zaimportowano JSON i zapisano na padzie ✓");
+            } else {
+                showMessage("Zaimportowano JSON (połącz USB, aby wysłać na pad)");
+            }
+        } catch (err) {
+            console.error(err);
+            showMessage("Niepoprawny plik JSON");
+        }
     });
 
     async function statusLoop(gen, isInitial = false) {

@@ -143,6 +143,16 @@
             gap: 8px;
             align-items: center;
         }
+        .pad-input {
+            background: var(--paper);
+            color: var(--ink);
+            border: 1.5px solid var(--border);
+            border-radius: 6px;
+            padding: 6px 10px;
+            font-size: 0.88rem;
+            min-width: 160px;
+        }
+        .pad-input:focus-visible,
         .pad-select:focus-visible,
         .pad-btn:focus-visible,
         input[type="range"]:focus-visible,
@@ -163,6 +173,11 @@
             transition: background-color 150ms ease-out, border-color 150ms ease-out;
             white-space: nowrap;
         }
+        .pad-btn.sm {
+            padding: 4px 9px;
+            min-height: 30px;
+            font-size: 0.8rem;
+        }
         .pad-btn:hover:not(:disabled) { border-color: var(--blue); }
         .pad-btn.primary { background: var(--blue); color: var(--on-blue); border-color: var(--blue); }
         .pad-btn.active { background: var(--blue-soft); color: var(--blue); border-color: var(--blue); }
@@ -179,11 +194,18 @@
         .status-dot.ok { background: var(--green); }
         .status-dot.err { background: var(--xmas-red); }
         .pad-note { margin: 10px 0 0; font-size: 0.85rem; color: var(--muted); }
+        .preset-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+            margin-bottom: 10px;
+        }
         .keys-layout {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 12px;
-            margin-top: 12px;
+            margin-top: 8px;
         }
         .key-slot {
             display: flex;
@@ -308,7 +330,7 @@
             <nav class="top-nav">
                 <a href="https://kripusek.top">[kripusek.top]</a>
                 <a href="https://kripusek.top/hardware.html">[hardware]</a>
-                <a href="https://github.com/kripusek/krip-pad" target="_blank" rel="noopener">[github ↗]</a>
+                <a href="https://github.com/kripusek/hackpad-kripusek-top" target="_blank" rel="noopener">[github ↗]</a>
             </nav>
         </header>
 
@@ -325,11 +347,15 @@
                     <button id="connect-btn" class="pad-btn primary" type="button">Połącz przez USB</button>
                     <span id="device-name" class="key-label mono-num">WebSerial (RP2040)</span>
                 </div>
-                <button id="export-json" class="pad-btn" type="button">Eksportuj JSON</button>
+                <div class="ctrl-group">
+                    <button id="import-json" class="pad-btn" type="button">Importuj JSON</button>
+                    <input id="import-json-file" type="file" accept=".json,application/json" class="is-hidden">
+                    <button id="export-json" class="pad-btn" type="button">Eksportuj JSON</button>
+                </div>
             </div>
             <p id="message" class="pad-note" role="status" aria-live="polite">Kliknij „Połącz przez USB” i wybierz swojego Krip-pada z listy urządzeń (jak w micro:bit).</p>
             <p id="webserial-warning" class="pad-note is-hidden" role="alert">
-                Twoja przeglądarka nie obsługuje WebSerial. Użyj Chrome, Edge lub Opera na komputerze (wymagane HTTPS lub localhost).
+                WebSerial wymaga HTTPS (lub localhost) oraz przeglądarki Chrome / Edge / Opera. Jeśli widzisz „Niezabezpieczona” na górze, odśwież za chwilę adres https://hackpad.kripusek.top.
             </p>
         </section>
 
@@ -338,6 +364,14 @@
                 <span>Przypisanie klawiszy (matryca 2×2)</span>
                 <span class="tag blue">GP26–GP29</span>
             </h2>
+            <div class="preset-bar">
+                <span class="key-label">Presety:</span>
+                <button class="pad-btn sm key-preset" type="button" data-keys="26,4,22,7">WASD</button>
+                <button class="pad-btn sm key-preset" type="button" data-keys="7,9,13,14">osu! DFJK</button>
+                <button class="pad-btn sm key-preset" type="button" data-keys="29,27,55,56">osu! ZX./</button>
+                <button class="pad-btn sm key-preset" type="button" data-keys="82,80,81,79">Strzałki</button>
+                <button class="pad-btn sm key-preset" type="button" data-keys="58,59,60,61">F1–F4</button>
+            </div>
             <div class="keys-layout">
                 <div class="key-slot key" data-bit="0">
                     <div class="key-cap">S1</div>
@@ -381,6 +415,13 @@
                     <button id="erase-tool" class="pad-btn" type="button" aria-pressed="false">Gumka</button>
                     <button id="clear-frame" class="pad-btn" type="button">Wyczyść</button>
                     <button id="invert-frame" class="pad-btn" type="button">Odwróć</button>
+                    <button id="flip-frame" class="pad-btn" type="button">Odbij ↔</button>
+                </div>
+                <div class="ctrl-group">
+                    <button id="shift-left" class="pad-btn sm" type="button" aria-label="Przesuń w lewo">◀</button>
+                    <button id="shift-up" class="pad-btn sm" type="button" aria-label="Przesuń w górę">▲</button>
+                    <button id="shift-down" class="pad-btn sm" type="button" aria-label="Przesuń w dół">▼</button>
+                    <button id="shift-right" class="pad-btn sm" type="button" aria-label="Przesuń w prawo">▶</button>
                 </div>
                 <div class="ctrl-group">
                     <button id="prev-frame" class="pad-btn" type="button" aria-label="Poprzednia klatka">←</button>
@@ -398,10 +439,24 @@
                 <canvas id="oled-editor" width="512" height="128" role="img" aria-label="Edytor pikseli ekranu OLED 128 na 32"></canvas>
             </div>
             <div class="oled-controls">
+                <div class="ctrl-group">
+                    <button id="import-image" class="pad-btn" type="button">Wczytaj obrazek</button>
+                    <input id="image-file" type="file" accept="image/*" class="is-hidden">
+                    <label class="key-label" for="img-threshold">Próg:</label>
+                    <input id="img-threshold" type="range" min="20" max="235" step="5" value="128">
+                    <label class="key-label"><input id="img-dither" type="checkbox" checked> Dithering</label>
+                </div>
+                <div class="ctrl-group">
+                    <input id="oled-text-input" class="pad-input" type="text" maxlength="16" placeholder="Tekst na OLED (np. KRIP)" aria-label="Tekst do wstawienia na OLED">
+                    <button id="stamp-text" class="pad-btn" type="button">Wstaw tekst</button>
+                </div>
+            </div>
+            <div class="oled-controls">
                 <button id="load-frames" class="pad-btn" type="button">Odczytaj z pada</button>
                 <button id="save-frames" class="pad-btn primary" type="button">Zapisz animację na padzie</button>
                 <button id="download-bin" class="pad-btn" type="button">Pobierz klatkę (.bin)</button>
             </div>
+            <p class="pad-note">Wskazówka: możesz też wkleić obrazek prosto ze schowka (Ctrl+V), żeby przerobić go na piksel-art 128×32.</p>
         </section>
 
         <section class="panel">
