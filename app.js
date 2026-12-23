@@ -68,7 +68,7 @@
     const OLED_WIDTH = 128;
     const OLED_HEIGHT = 32;
     const FRAME_BYTES = 512;
-    const MAX_FRAMES = 8;
+    const MAX_FRAMES = 64;
     const EDIT_SCALE = 4;
     const CMD_TIMEOUT_MS = 2500;
 
