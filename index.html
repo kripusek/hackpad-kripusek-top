@@ -448,9 +448,15 @@
                     <input id="video-frames" type="number" min="2" max="250" value="24" class="pad-input mono-num" style="min-width:68px;width:68px;">
                 </div>
                 <div class="ctrl-group">
+                    <label class="key-label" for="img-algo">Algorytm:</label>
+                    <select id="img-algo" class="pad-select" style="width:auto;">
+                        <option value="atkinson">Atkinson (ostry OLED)</option>
+                        <option value="bayer">Bayer 4×4 (stabilny GIF)</option>
+                        <option value="floyd">Floyd-Steinberg</option>
+                        <option value="threshold">Twardy próg (pixel-art)</option>
+                    </select>
                     <label class="key-label" for="img-threshold">Próg:</label>
                     <input id="img-threshold" type="range" min="20" max="235" step="5" value="128">
-                    <label class="key-label"><input id="img-dither" type="checkbox" checked> Dithering</label>
                     <label class="key-label"><input id="img-invert" type="checkbox"> Odwróć</label>
                 </div>
                 <div class="ctrl-group">

@@ -53,8 +53,8 @@
     const importVideoBtn = document.getElementById("import-video");
     const videoFileInput = document.getElementById("video-file");
     const videoFramesInput = document.getElementById("video-frames");
+    const imgAlgo = document.getElementById("img-algo");
     const imgThreshold = document.getElementById("img-threshold");
-    const imgDither = document.getElementById("img-dither");
     const imgInvert = document.getElementById("img-invert");
     const oledTextInput = document.getElementById("oled-text-input");
     const stampTextBtn = document.getElementById("stamp-text");
@@ -571,6 +571,13 @@
     shiftDownBtn.addEventListener("click", () => shiftCurrentFrame(0, 1));
 
     // Image / Video -> 128x32 OLED converter
+    const BAYER_4X4 = [
+        [ 0,  8,  2, 10],
+        [12,  4, 14,  6],
+        [ 3, 11,  1,  9],
+        [15,  7, 13,  5]
+    ];
+
     function sourceToFrame(source, srcW, srcH) {
         const off = document.createElement("canvas");
         off.width = OLED_WIDTH;
@@ -588,14 +595,28 @@
 
         const imgData = octx.getImageData(0, 0, OLED_WIDTH, OLED_HEIGHT).data;
         const lum = new Float32Array(OLED_WIDTH * OLED_HEIGHT);
+        let minLum = 255;
+        let maxLum = 0;
+
         for (let i = 0; i < lum.length; i++) {
             const p = i * 4;
             const alpha = imgData[p + 3] / 255;
-            lum[i] = (0.299 * imgData[p] + 0.587 * imgData[p + 1] + 0.114 * imgData[p + 2]) * alpha;
+            const v = (0.299 * imgData[p] + 0.587 * imgData[p + 1] + 0.114 * imgData[p + 2]) * alpha;
+            lum[i] = v;
+            if (v < minLum) minLum = v;
+            if (v > maxLum) maxLum = v;
         }
 
+        // Delikatny autokontrast dla wyblakłych GIF-ów / wideo
+        const span = maxLum - minLum;
+        if (span > 24 && span < 230) {
+            for (let i = 0; i < lum.length; i++) {
+                lum[i] = ((lum[i] - minLum) / span) * 255;
+            }
+        }
+
+        const algo = imgAlgo.value;
         const threshold = Number(imgThreshold.value) || 128;
-        const dither = imgDither.checked;
         const invert = imgInvert.checked;
         const dst = new Uint8Array(FRAME_BYTES);
 
@@ -603,20 +624,57 @@
             for (let x = 0; x < OLED_WIDTH; x++) {
                 const idx = y * OLED_WIDTH + x;
                 const oldVal = lum[idx];
-                const on = invert ? (oldVal < threshold) : (oldVal >= threshold);
+                let lit = false;
+
+                if (algo === "bayer") {
+                    const bias = ((BAYER_4X4[y & 3][x & 3] + 0.5) / 16 - 0.5) * 96;
+                    lit = (oldVal + bias) >= threshold;
+                } else {
+                    lit = oldVal >= threshold;
+                }
+
+                const on = invert ? !lit : lit;
                 setPixel(dst, x, y, on);
-                if (dither) {
-                    const err = oldVal - ((oldVal >= threshold) ? 255 : 0);
-                    if (x + 1 < OLED_WIDTH) lum[idx + 1] += err * (7 / 16);
-                    if (y + 1 < OLED_HEIGHT) {
-                        if (x > 0) lum[idx + OLED_WIDTH - 1] += err * (3 / 16);
-                        lum[idx + OLED_WIDTH] += err * (5 / 16);
-                        if (x + 1 < OLED_WIDTH) lum[idx + OLED_WIDTH + 1] += err * (1 / 16);
+
+                if (algo === "floyd" || algo === "atkinson") {
+                    const err = oldVal - (lit ? 255 : 0);
+                    if (algo === "floyd") {
+                        if (x + 1 < OLED_WIDTH) lum[idx + 1] += err * (7 / 16);
+                        if (y + 1 < OLED_HEIGHT) {
+                            if (x > 0) lum[idx + OLED_WIDTH - 1] += err * (3 / 16);
+                            lum[idx + OLED_WIDTH] += err * (5 / 16);
+                            if (x + 1 < OLED_WIDTH) lum[idx + OLED_WIDTH + 1] += err * (1 / 16);
+                        }
+                    } else {
+                        // Atkinson dithering: 6/8 błędu -> wyraźniejsze krawędzie na małym OLED
+                        const step = err / 8;
+                        if (x + 1 < OLED_WIDTH) lum[idx + 1] += step;
+                        if (x + 2 < OLED_WIDTH) lum[idx + 2] += step;
+                        if (y + 1 < OLED_HEIGHT) {
+                            if (x > 0) lum[idx + OLED_WIDTH - 1] += step;
+                            lum[idx + OLED_WIDTH] += step;
+                            if (x + 1 < OLED_WIDTH) lum[idx + OLED_WIDTH + 1] += step;
+                        }
+                        if (y + 2 < OLED_HEIGHT) {
+                            lum[idx + OLED_WIDTH * 2] += step;
+                        }
                     }
                 }
             }
         }
         return dst;
+    }
+
+    function applyDetectedFrameMs(rawMs) {
+        if (!Number.isFinite(rawMs) || rawMs <= 0) return null;
+        const clamped = Math.max(50, Math.min(2000, Math.round(rawMs / 50) * 50));
+        displaySpeed.value = String(clamped);
+        speedValue.textContent = `${clamped} ms`;
+        restartPreview();
+        if (connected) {
+            sendOK(`SET_DISPLAY ${Number(displayMode.value)} ${clamped} ${Number(idleTime.value)}`).catch(() => {});
+        }
+        return clamped;
     }
 
     function applyImageToFrame(img) {
@@ -657,9 +715,16 @@
         }
 
         const nextFrames = [];
+        let totalDurationUs = 0;
+        let durationSamples = 0;
+
         for (let i = 0; i < total; i++) {
             const res = await decoder.decode({ frameIndex: i, completeFramesOnly: true });
             const frame = res.image;
+            if (Number.isFinite(frame.duration) && frame.duration > 0) {
+                totalDurationUs += frame.duration;
+                durationSamples++;
+            }
             if (keepSet.has(i)) {
                 if (i % 5 === 0) showMessage(`Dekodowanie GIF: ${nextFrames.length + 1} / ${targetCount}...`);
                 nextFrames.push(sourceToFrame(frame, frame.displayWidth || OLED_WIDTH, frame.displayHeight || OLED_HEIGHT));
@@ -667,7 +732,13 @@
             frame.close();
         }
         decoder.close();
-        return nextFrames;
+
+        let detectedMs = null;
+        if (durationSamples > 0 && nextFrames.length > 0) {
+            const totalMs = (totalDurationUs / 1000) * (total / durationSamples);
+            detectedMs = applyDetectedFrameMs(totalMs / nextFrames.length);
+        }
+        return { frames: nextFrames, frameMs: detectedMs };
     }
 
     async function loadImageFiles(fileList) {
@@ -677,13 +748,14 @@
         try {
             if (files.length === 1 && (files[0].type === "image/gif" || /\.gif$/i.test(files[0].name)) && "ImageDecoder" in window) {
                 showMessage("Dekodowanie GIF...");
-                const gifFrames = await decodeGifFile(files[0]);
-                if (gifFrames.length > 0) {
-                    frames = gifFrames;
+                const result = await decodeGifFile(files[0]);
+                if (result.frames.length > 0) {
+                    frames = result.frames;
                     currentFrame = 0;
                     lastLoadedImage = null;
                     renderEditor();
-                    showMessage(`Zaimportowano GIF (${frames.length} ${pluralKlatka(frames.length)}) ✓`);
+                    const fpsText = result.frameMs ? ` · ${result.frameMs} ms (~${(1000 / result.frameMs).toFixed(1)} FPS)` : "";
+                    showMessage(`Zaimportowano GIF (${frames.length} ${pluralKlatka(frames.length)}${fpsText}) ✓`);
                     return;
                 }
             }
@@ -746,8 +818,10 @@
             frames = converted;
             currentFrame = 0;
             lastLoadedImage = null;
+            const detectedMs = applyDetectedFrameMs((duration * 1000) / frames.length);
             renderEditor();
-            showMessage(`Przekonwertowano wideo na ${frames.length} ${pluralKlatka(frames.length)} ✓`);
+            const fpsText = detectedMs ? ` · ${detectedMs} ms (~${(1000 / detectedMs).toFixed(1)} FPS)` : "";
+            showMessage(`Przekonwertowano wideo na ${frames.length} ${pluralKlatka(frames.length)}${fpsText} ✓`);
         } catch (err) {
             console.error(err);
             showMessage("Nie udało się przekonwertować wideo");
@@ -771,8 +845,8 @@
             videoFileInput.value = "";
         }
     });
+    imgAlgo.addEventListener("change", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
     imgThreshold.addEventListener("input", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
-    imgDither.addEventListener("change", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
     imgInvert.addEventListener("change", () => { if (lastLoadedImage) applyImageToFrame(lastLoadedImage); });
 
     document.addEventListener("paste", (event) => {
